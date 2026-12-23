@@ -3,33 +3,49 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AI Greeter - Online Pizza Galaha</title>
+  <title>AI Face Greeter - Online Pizza Galaha</title>
+  <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
   <style>
-    body { margin: 0; font-family: Arial, sans-serif; background: #0B0F19; color: #F8FAFC; text-align: center; padding: 14px; }
-    h2 { color: #F5C451; margin-bottom: 6px; font-size: 19px; }
-    #status { background: #131A2A; border: 1px solid #F5C451; border-radius: 10px; padding: 10px; margin: 10px auto; max-width: 400px; font-size: 13.5px; color: #4ADE80; }
-    video { width: 100%; max-width: 400px; height: 250px; object-fit: cover; border-radius: 14px; border: 2px solid #F5C451; background: #000; transform: scaleX(-1); }
-    canvas { display: none; }
-    .count-box { background: #131A2A; border: 1px solid #334155; border-radius: 12px; padding: 10px; margin: 10px auto; max-width: 240px; }
-    .count-num { font-size: 36px; font-weight: bold; color: #4ADE80; }
-    button { background: #F5C451; color: #0B0F19; border: none; padding: 13px 22px; border-radius: 10px; font-size: 15px; font-weight: bold; cursor: pointer; margin: 6px 4px; }
-    .btn-test { background: #1E293B; color: #F5C451; border: 1px solid #F5C451; padding: 10px 16px; font-size: 13px; }
-    .note { font-size: 11px; color: #94A3B8; margin-top: 8px; max-width: 380px; margin-left: auto; margin-right: auto; }
+    body { margin: 0; font-family: Arial, sans-serif; background: #0B0F19; color: #F8FAFC; text-align: center; padding: 12px; }
+    h2 { color: #F5C451; margin-bottom: 6px; font-size: 18px; }
+    #status { background: #131A2A; border: 1px solid #F5C451; border-radius: 10px; padding: 10px; margin: 8px auto; max-width: 400px; font-size: 13px; color: #4ADE80; }
+    .cam-wrap { position: relative; width: 100%; max-width: 380px; margin: 0 auto; border-radius: 14px; overflow: hidden; border: 2px solid #F5C451; background: #000; }
+    video { width: 100%; height: 270px; object-fit: cover; display: block; transform: scaleX(-1); }
+    #overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; transform: scaleX(-1); pointer-events: none; }
+    #snapCanvas { display: none; }
+    .stats-row { display: flex; justify-content: center; gap: 10px; margin: 10px auto; max-width: 360px; }
+    .count-box { flex: 1; background: #131A2A; border: 1px solid #334155; border-radius: 10px; padding: 8px; }
+    .count-num { font-size: 28px; font-weight: bold; color: #4ADE80; }
+    .count-lbl { font-size: 11px; color: #CBD5E1; }
+    button { background: #F5C451; color: #0B0F19; border: none; padding: 12px 20px; border-radius: 10px; font-size: 14px; font-weight: bold; cursor: pointer; margin: 5px 4px; }
+    .btn-sec { background: #1E293B; color: #F5C451; border: 1px solid #F5C451; padding: 10px 14px; font-size: 12.5px; }
+    .note { font-size: 11px; color: #94A3B8; margin-top: 6px; }
   </style>
 </head>
 <body>
   <h2>🍕 ONLINE PIZZA &amp; SD SUPER MART</h2>
-  <div id="status">▶ Start Greeter ඔබලා Camera Allow කරන්න</div>
-  <video id="cam" autoplay playsinline muted></video>
-  <canvas id="cvs" width="320" height="240"></canvas>
+  <div id="status">AI Face Models Load වෙමින් පවතී... (තත්පර 5-10)</div>
 
-  <div class="count-box">
-    <div class="count-num" id="cnt">0</div>
-    <div>අද ආපු Customers</div>
+  <div class="cam-wrap">
+    <video id="cam" autoplay playsinline muted></video>
+    <canvas id="overlay"></canvas>
+  </div>
+  <canvas id="snapCanvas" width="320" height="240"></canvas>
+
+  <div class="stats-row">
+    <div class="count-box">
+      <div class="count-num" id="cnt">0</div>
+      <div class="count-lbl">අද මුළු Customers</div>
+    </div>
+    <div class="count-box">
+      <div class="count-num" id="memCnt" style="color:#60A5FA;">0</div>
+      <div class="count-lbl">මතකයේ ඇති මුහුණු</div>
+    </div>
   </div>
 
-  <button id="startBtn" onclick="startGreeter()">▶ Start Greeter</button>
-  <button class="btn-test" onclick="onCustomerDetected(true)">🔔 Test Alert + Voice</button>
+  <button id="startBtn" onclick="startGreeter()" disabled>⏳ Loading AI...</button>
+  <button class="btn-sec" onclick="clearFaces()">🔄 Reset Faces</button>
+  <button class="btn-sec" onclick="testAlert()">🔔 Test</button>
   <div class="note" id="voiceInfo">Voices loading...</div>
 
   <script>
@@ -37,11 +53,21 @@
     var TG_BOT_TOKEN = '9290143555:AAFH6hgTsxSDzM8hS1xnnOijtbDWSRh1dz8';
     var TG_CHAT_ID = '8963963862';
 
-    var COOLDOWN_MS = 60000; // තත්පර 60ක් යනකම් එකම කෙනාට ආයේ photo ගහන්නේ නෑ
-    var stream = null, timer = null, prevFrame = null, lastGreet = 0, running = false;
-    var personPresent = false;
-    var quietFrames = 0;
+    // එකම මුහුණක් නැවත Greet/Photo නොගහ ඉන්න කාලය (විනාඩි 15)
+    var SAME_FACE_COOLDOWN_MS = 15 * 60 * 1000;
+    // Face match threshold (අඩු අගය = වඩාත් තද ගැලපීම, 0.55 සාමාන්‍යයෙන් හොඳයි)
+    var FACE_MATCH_THRESHOLD = 0.55;
+
+    var MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
+    var modelsReady = false;
+    var running = false;
+    var stream = null;
+    var detectTimer = null;
+    var isProcessing = false;
     var localCount = 0;
+
+    // අඳුනගත් මුහුණු වල list එක: { descriptor: Float32Array, lastSeen: timestamp }
+    var knownFaces = [];
 
     function loadVoicesInfo() {
       if (!('speechSynthesis' in window)) return;
@@ -49,84 +75,145 @@
       var hasSi = voices.some(function(v){ return v.lang.toLowerCase().indexOf('si') === 0; });
       var hasTa = voices.some(function(v){ return v.lang.toLowerCase().indexOf('ta') === 0; });
       document.getElementById('voiceInfo').textContent =
-        'Voice Status — EN: OK | SI: ' + (hasSi ? 'OK' : 'Missing') + ' | TA: ' + (hasTa ? 'OK' : 'Missing');
+        'Voice — EN: OK | SI: ' + (hasSi ? 'OK' : 'Missing') + ' | TA: ' + (hasTa ? 'OK' : 'Missing');
     }
     if ('speechSynthesis' in window) {
       window.speechSynthesis.onvoiceschanged = loadVoicesInfo;
       loadVoicesInfo();
     }
 
+    // AI Models Load කිරීම
+    Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+      faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+      faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+    ]).then(function() {
+      modelsReady = true;
+      document.getElementById('startBtn').disabled = false;
+      document.getElementById('startBtn').textContent = '▶ Start Face Greeter';
+      document.getElementById('status').textContent = '✅ AI Ready! Start Face Greeter ඔබන්න.';
+    }).catch(function(err) {
+      document.getElementById('status').textContent = '❌ AI Load Error: ' + err.message;
+    });
+
     function startGreeter() {
+      if (!modelsReady) return;
       var st = document.getElementById('status');
       var btn = document.getElementById('startBtn');
+
       if (running) {
-        clearInterval(timer);
+        clearInterval(detectTimer);
         if (stream) stream.getTracks().forEach(function(t){ t.stop(); });
         running = false;
-        personPresent = false;
-        btn.textContent = '▶ Start Greeter';
+        btn.textContent = '▶ Start Face Greeter';
         st.textContent = '⏹ Stopped';
+        var ov = document.getElementById('overlay');
+        ov.getContext('2d').clearRect(0, 0, ov.width, ov.height);
         return;
       }
 
       st.textContent = 'Camera Permission ඉල්ලනවා...';
-      navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false })
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 320, height: 240 }, audio: false })
         .then(function(s) {
           stream = s;
-          document.getElementById('cam').srcObject = s;
+          var video = document.getElementById('cam');
+          video.srcObject = s;
           running = true;
           btn.textContent = '⏹ Stop Greeter';
-          st.textContent = '✅ Live: Customer කෙනෙක් එනකම් බලා සිටී...';
-          timer = setInterval(checkMotion, 800);
+          st.textContent = '✅ Live Face AI Active — මුහුණක් එනකම් බලා සිටී...';
+          detectTimer = setInterval(scanFaces, 1000);
         })
         .catch(function(err) {
           st.textContent = '❌ Camera Error: ' + err.message;
         });
     }
 
-    function checkMotion() {
-      var video = document.getElementById('cam');
-      if (video.readyState < 2) return;
-      var cvs = document.getElementById('cvs');
-      var ctx = cvs.getContext('2d');
-      ctx.drawImage(video, 0, 0, 320, 240);
-      var frame = ctx.getImageData(0, 0, 120, 90).data;
+    function clearFaces() {
+      knownFaces = [];
+      document.getElementById('memCnt').textContent = '0';
+      document.getElementById('status').textContent = '🔄 මතකයේ තිබුණු මුහුණු මකා දැමුවා.';
+    }
 
-      if (prevFrame) {
-        var diff = 0;
-        for (var i = 0; i < frame.length; i += 16) {
-          if (Math.abs(frame[i] - prevFrame[i]) + Math.abs(frame[i+1] - prevFrame[i+1]) + Math.abs(frame[i+2] - prevFrame[i+2]) > 95) {
-            diff++;
-          }
-        }
-
-        if (diff > 150) {
-          quietFrames = 0;
-          var now = Date.now();
-          if (!personPresent && (now - lastGreet) > COOLDOWN_MS) {
-            personPresent = true;
-            lastGreet = now;
-            onCustomerDetected(false);
-          }
-        } else {
-          quietFrames++;
-          if (quietFrames >= 10) {
-            personPresent = false; // Customer ඉවත් වුණා
-          }
+    function findMatchingFaceIndex(descriptor) {
+      var bestIdx = -1;
+      var bestDist = FACE_MATCH_THRESHOLD;
+      for (var i = 0; i < knownFaces.length; i++) {
+        var dist = faceapi.euclideanDistance(descriptor, knownFaces[i].descriptor);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = i;
         }
       }
-      prevFrame = new Uint8ClampedArray(frame);
+      return bestIdx;
+    }
+
+    function scanFaces() {
+      if (!running || isProcessing) return;
+      var video = document.getElementById('cam');
+      if (video.readyState < 2) return;
+
+      isProcessing = true;
+      var overlay = document.getElementById('overlay');
+      var displaySize = { width: video.clientWidth || 320, height: video.clientHeight || 270 };
+      faceapi.matchDimensions(overlay, displaySize);
+
+      faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.55 }))
+        .withFaceLandmarks()
+        .withFaceDescriptors()
+        .then(function(detections) {
+          var ctx = overlay.getContext('2d');
+          ctx.clearRect(0, 0, overlay.width, overlay.height);
+
+          var resized = faceapi.resizeResults(detections, displaySize);
+          var now = Date.now();
+
+          for (var i = 0; i < resized.length; i++) {
+            var det = resized[i];
+            var box = det.detection.box;
+            var matchIdx = findMatchingFaceIndex(det.descriptor);
+
+            if (matchIdx === -1) {
+              // අලුත්ම මුහුණක්!
+              knownFaces.push({ descriptor: det.descriptor, lastSeen: now });
+              document.getElementById('memCnt').textContent = knownFaces.length;
+
+              ctx.strokeStyle = '#4ADE80';
+              ctx.lineWidth = 3;
+              ctx.strokeRect(box.x, box.y, box.width, box.height);
+
+              onNewFaceDetected(false);
+            } else {
+              // කලින් අඳුනගත් මුහුණක්!
+              var timeSince = now - knownFaces[matchIdx].lastSeen;
+              knownFaces[matchIdx].lastSeen = now;
+
+              ctx.strokeStyle = '#60A5FA';
+              ctx.lineWidth = 2;
+              ctx.strokeRect(box.x, box.y, box.width, box.height);
+
+              if (timeSince > SAME_FACE_COOLDOWN_MS) {
+                onNewFaceDetected(false);
+              } else {
+                document.getElementById('status').textContent = '👤 කලින් Greet කළ Customer කෙනෙක් (Skipped)';
+              }
+            }
+          }
+          isProcessing = false;
+        })
+        .catch(function() {
+          isProcessing = false;
+        });
     }
 
     function sendPhotoToTelegram(visitCount) {
       var video = document.getElementById('cam');
-      var cvs = document.getElementById('cvs');
+      var cvs = document.getElementById('snapCanvas');
       var ctx = cvs.getContext('2d');
       if (video.readyState >= 2) {
         ctx.drawImage(video, 0, 0, 320, 240);
       }
       var timeStr = new Date().toLocaleTimeString('en-US', { hour12: true });
-      var caption = '👋 Customer කෙනෙක් කඩේට ආවා!\n' +
+      var caption = '👋 අලුත් Customer කෙනෙක් කඩේට ආවා!\n' +
                     '⏰ වේලාව: ' + timeStr + '\n' +
                     '🚶 අද මුළු Customers: ' + (visitCount || localCount);
 
@@ -179,12 +266,16 @@
       } catch (e) {}
     }
 
-    function onCustomerDetected(isTest) {
+    function testAlert() {
+      onNewFaceDetected(true);
+    }
+
+    function onNewFaceDetected(isTest) {
       localCount++;
       document.getElementById('cnt').textContent = localCount;
       document.getElementById('status').textContent = isTest
-        ? '🔔 Test Alert & Voice Sending...'
-        : '👋 Customer Detected! Greeting & Sending Photo...';
+        ? '🔔 Test Photo & Voice Sending...'
+        : '✅ NEW CUSTOMER! Greeting & Photo Sent.';
 
       playTrilingualGreeting();
 
@@ -199,10 +290,6 @@
         .catch(function(){
           sendPhotoToTelegram(localCount);
         });
-
-      setTimeout(function(){
-        if (running) document.getElementById('status').textContent = '✅ Live: Customer කෙනෙක් එනකම් බලා සිටී...';
-      }, 6000);
     }
   </script>
 </body>
