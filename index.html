@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AI Face Greeter - Online Pizza Galaha</title>
+  <title>AI Face Greeter Pro - Online Pizza Galaha</title>
   <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
   <style>
     body { margin: 0; font-family: Arial, sans-serif; background: #0B0F19; color: #F8FAFC; text-align: center; padding: 12px; }
@@ -39,7 +39,7 @@
     </div>
     <div class="count-box">
       <div class="count-num" id="memCnt" style="color:#60A5FA;">0</div>
-      <div class="count-lbl">මතකයේ ඇති මුහුණු</div>
+      <div class="count-lbl">හඳුනාගත් මුහුණු</div>
     </div>
   </div>
 
@@ -53,10 +53,12 @@
     var TG_BOT_TOKEN = '9290143555:AAFH6hgTsxSDzM8hS1xnnOijtbDWSRh1dz8';
     var TG_CHAT_ID = '8963963862';
 
-    // එකම මුහුණක් නැවත Greet/Photo නොගහ ඉන්න කාලය (විනාඩි 15)
-    var SAME_FACE_COOLDOWN_MS = 15 * 60 * 1000;
-    // Face match threshold (අඩු අගය = වඩාත් තද ගැලපීම, 0.55 සාමාන්‍යයෙන් හොඳයි)
-    var FACE_MATCH_THRESHOLD = 0.55;
+    // === DEEP ANTI-DUPLICATE SETTINGS ===
+    var SAME_FACE_COOLDOWN_MS = 20 * 60 * 1000; // එකම කෙනාට විනාඩි 20ක් යනකම් ආයේ photo ගහන්නේ නෑ
+    var GLOBAL_GREET_LOCK_MS = 25 * 1000;       // Greeting එක යන අතරේ තත්පර 25ක් කිසිම duplicate එකක් වෙන්නේ නෑ
+    var FACE_MATCH_THRESHOLD = 0.64;            // Angle/Lighting වෙනස් වුණත් එකම කෙනා අඳුනගන්න optimal අගය
+    var MIN_FACE_WIDTH_PX = 55;                 // දුරින් ඉන්න හෝ බොඳ මුහුණු ignore කරනවා
+    var MAX_SAMPLES_PER_PERSON = 5;             // එකම කෙනාගේ වෙනස් කෝණ 5ක් දක්වා මතක තියාගන්නවා
 
     var MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
     var modelsReady = false;
@@ -65,9 +67,12 @@
     var detectTimer = null;
     var isProcessing = false;
     var localCount = 0;
+    var lastGlobalGreetTime = 0;
 
-    // අඳුනගත් මුහුණු වල list එක: { descriptor: Float32Array, lastSeen: timestamp }
-    var knownFaces = [];
+    // අඳුනගත් අය: [{ descriptors: [Float32Array, ...], lastSeen: timestamp, lastGreeted: timestamp }]
+    var knownPeople = [];
+    // අලුත් මුහුණක් තහවුරු කරගන්න (2 consecutive frames)
+    var pendingNewFace = { descriptor: null, count: 0, lastTime: 0 };
 
     function loadVoicesInfo() {
       if (!('speechSynthesis' in window)) return;
@@ -82,7 +87,6 @@
       loadVoicesInfo();
     }
 
-    // AI Models Load කිරීම
     Promise.all([
       faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
       faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
@@ -91,7 +95,7 @@
       modelsReady = true;
       document.getElementById('startBtn').disabled = false;
       document.getElementById('startBtn').textContent = '▶ Start Face Greeter';
-      document.getElementById('status').textContent = '✅ AI Ready! Start Face Greeter ඔබන්න.';
+      document.getElementById('status').textContent = '✅ AI Pro Ready! Start Face Greeter ඔබන්න.';
     }).catch(function(err) {
       document.getElementById('status').textContent = '❌ AI Load Error: ' + err.message;
     });
@@ -116,12 +120,11 @@
       navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 320, height: 240 }, audio: false })
         .then(function(s) {
           stream = s;
-          var video = document.getElementById('cam');
-          video.srcObject = s;
+          document.getElementById('cam').srcObject = s;
           running = true;
           btn.textContent = '⏹ Stop Greeter';
-          st.textContent = '✅ Live Face AI Active — මුහුණක් එනකම් බලා සිටී...';
-          detectTimer = setInterval(scanFaces, 1000);
+          st.textContent = '✅ Live Face AI Pro — Customer කෙනෙක් එනකම් බලා සිටී...';
+          detectTimer = setInterval(scanFaces, 900);
         })
         .catch(function(err) {
           st.textContent = '❌ Camera Error: ' + err.message;
@@ -129,22 +132,27 @@
     }
 
     function clearFaces() {
-      knownFaces = [];
+      knownPeople = [];
+      pendingNewFace = { descriptor: null, count: 0, lastTime: 0 };
+      lastGlobalGreetTime = 0;
       document.getElementById('memCnt').textContent = '0';
       document.getElementById('status').textContent = '🔄 මතකයේ තිබුණු මුහුණු මකා දැමුවා.';
     }
 
-    function findMatchingFaceIndex(descriptor) {
+    function findMatchingPerson(descriptor) {
       var bestIdx = -1;
       var bestDist = FACE_MATCH_THRESHOLD;
-      for (var i = 0; i < knownFaces.length; i++) {
-        var dist = faceapi.euclideanDistance(descriptor, knownFaces[i].descriptor);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestIdx = i;
+      for (var i = 0; i < knownPeople.length; i++) {
+        var samples = knownPeople[i].descriptors;
+        for (var j = 0; j < samples.length; j++) {
+          var dist = faceapi.euclideanDistance(descriptor, samples[j]);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = i;
+          }
         }
       }
-      return bestIdx;
+      return { index: bestIdx, distance: bestDist };
     }
 
     function scanFaces() {
@@ -157,7 +165,7 @@
       var displaySize = { width: video.clientWidth || 320, height: video.clientHeight || 270 };
       faceapi.matchDimensions(overlay, displaySize);
 
-      faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.55 }))
+      faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.65 }))
         .withFaceLandmarks()
         .withFaceDescriptors()
         .then(function(detections) {
@@ -167,34 +175,86 @@
           var resized = faceapi.resizeResults(detections, displaySize);
           var now = Date.now();
 
+          if (resized.length === 0) {
+            if (now - pendingNewFace.lastTime > 2500) {
+              pendingNewFace = { descriptor: null, count: 0, lastTime: 0 };
+            }
+            isProcessing = false;
+            return;
+          }
+
           for (var i = 0; i < resized.length; i++) {
             var det = resized[i];
             var box = det.detection.box;
-            var matchIdx = findMatchingFaceIndex(det.descriptor);
 
-            if (matchIdx === -1) {
-              // අලුත්ම මුහුණක්!
-              knownFaces.push({ descriptor: det.descriptor, lastSeen: now });
-              document.getElementById('memCnt').textContent = knownFaces.length;
+            // දුරින් ඉන්න පොඩි/බොඳ මුහුණු skip කරන්න
+            if (box.width < MIN_FACE_WIDTH_PX) continue;
 
-              ctx.strokeStyle = '#4ADE80';
-              ctx.lineWidth = 3;
-              ctx.strokeRect(box.x, box.y, box.width, box.height);
+            var match = findMatchingPerson(det.descriptor);
 
-              onNewFaceDetected(false);
-            } else {
-              // කලින් අඳුනගත් මුහුණක්!
-              var timeSince = now - knownFaces[matchIdx].lastSeen;
-              knownFaces[matchIdx].lastSeen = now;
+            if (match.index !== -1) {
+              // === කලින් අඳුනගත් කෙනාමයි ===
+              var person = knownPeople[match.index];
+              person.lastSeen = now;
+
+              // වෙනස් angle එකක් නම් ඒකත් මතක තියාගන්න (Multi-angle learning)
+              if (match.distance > 0.38 && person.descriptors.length < MAX_SAMPLES_PER_PERSON) {
+                person.descriptors.push(det.descriptor);
+              }
 
               ctx.strokeStyle = '#60A5FA';
               ctx.lineWidth = 2;
               ctx.strokeRect(box.x, box.y, box.width, box.height);
 
-              if (timeSince > SAME_FACE_COOLDOWN_MS) {
+              if ((now - person.lastGreeted) > SAME_FACE_COOLDOWN_MS && (now - lastGlobalGreetTime) > GLOBAL_GREET_LOCK_MS) {
+                person.lastGreeted = now;
+                lastGlobalGreetTime = now;
                 onNewFaceDetected(false);
               } else {
-                document.getElementById('status').textContent = '👤 කලින් Greet කළ Customer කෙනෙක් (Skipped)';
+                document.getElementById('status').textContent = '👤 කලින් Greet කළ Customer (Locked - No Duplicate)';
+              }
+            } else {
+              // === අලුත් මුහුණක් වගේ පේනවා ===
+              ctx.strokeStyle = '#F5C451';
+              ctx.lineWidth = 2;
+              ctx.strokeRect(box.x, box.y, box.width, box.height);
+
+              // Global lock එක තියෙන වෙලාවේ අලුත් face එකත් කලින් කෙනාගේම angle එකක් විදිහට merge කරන්න
+              if ((now - lastGlobalGreetTime) <= GLOBAL_GREET_LOCK_MS && knownPeople.length > 0) {
+                var lastPerson = knownPeople[knownPeople.length - 1];
+                if (lastPerson.descriptors.length < MAX_SAMPLES_PER_PERSON) {
+                  lastPerson.descriptors.push(det.descriptor);
+                }
+                document.getElementById('status').textContent = '🔒 Greeting Lock Active (Learning Angle...)';
+                continue;
+              }
+
+              // 2-Frame Confirmation (බොඳ නැති පැහැදිලි මුහුණක් බව තහවුරු කරගන්න)
+              if (pendingNewFace.descriptor && faceapi.euclideanDistance(det.descriptor, pendingNewFace.descriptor) < 0.62) {
+                pendingNewFace.count++;
+                pendingNewFace.lastTime = now;
+              } else {
+                pendingNewFace = { descriptor: det.descriptor, count: 1, lastTime: now };
+              }
+
+              if (pendingNewFace.count >= 2) {
+                // තහවුරු වුණා: ඇත්තම අලුත් Customer කෙනෙක්!
+                knownPeople.push({
+                  descriptors: [det.descriptor],
+                  lastSeen: now,
+                  lastGreeted: now
+                });
+                document.getElementById('memCnt').textContent = knownPeople.length;
+                pendingNewFace = { descriptor: null, count: 0, lastTime: 0 };
+                lastGlobalGreetTime = now;
+
+                ctx.strokeStyle = '#4ADE80';
+                ctx.lineWidth = 3;
+                ctx.strokeRect(box.x, box.y, box.width, box.height);
+
+                onNewFaceDetected(false);
+              } else {
+                document.getElementById('status').textContent = '🔍 මුහුණ පරීක්ෂා කරමින්...';
               }
             }
           }
@@ -248,49 +308,4 @@
         msgEn.lang = 'en-US';
         msgEn.rate = 0.92;
 
-        var msgSi = new SpeechSynthesisUtterance('ගලහ ඔන්ලයින් පීසා සහ එස් ඩී සුපර් මාර්ට් වෙත ඔබව සාදරයෙන් පිළිගනිමු. ඔබව සම්බන්ධ කරගන්නා තුරු මොහොතක් රැඳී සිටින්න.');
-        msgSi.lang = 'si-LK';
-        var siV = pickVoice('si');
-        if (siV) msgSi.voice = siV;
-        msgSi.rate = 0.92;
-
-        var msgTa = new SpeechSynthesisUtterance('கலஹா ஆன்லைன் பீட்சா மற்றும் எஸ் டி சூப்பர் மார்ட்டுக்கு உங்களை வரவேற்கிறோம். நாங்கள் உங்களைத் தொடர்பு கொள்ளும் வரை ஒரு கணம் காத்திருக்கவும்.');
-        msgTa.lang = 'ta-IN';
-        var taV = pickVoice('ta');
-        if (taV) msgTa.voice = taV;
-        msgTa.rate = 0.92;
-
-        window.speechSynthesis.speak(msgEn);
-        window.speechSynthesis.speak(msgSi);
-        window.speechSynthesis.speak(msgTa);
-      } catch (e) {}
-    }
-
-    function testAlert() {
-      onNewFaceDetected(true);
-    }
-
-    function onNewFaceDetected(isTest) {
-      localCount++;
-      document.getElementById('cnt').textContent = localCount;
-      document.getElementById('status').textContent = isTest
-        ? '🔔 Test Photo & Voice Sending...'
-        : '✅ NEW CUSTOMER! Greeting & Photo Sent.';
-
-      playTrilingualGreeting();
-
-      fetch(SCRIPT_URL + '?action=visit')
-        .then(function(r){ return r.json(); })
-        .then(function(d){
-          var cnt = (d && typeof d.count !== 'undefined') ? d.count : localCount;
-          localCount = cnt;
-          document.getElementById('cnt').textContent = cnt;
-          sendPhotoToTelegram(cnt);
-        })
-        .catch(function(){
-          sendPhotoToTelegram(localCount);
-        });
-    }
-  </script>
-</body>
-</html>
+        var msgSi = new SpeechSynthesisUtterance('ගලහ ඔන්ලයින් පීසා සහ එස් ඩී සුපර් මාර්ට් වෙත ඔබව සාදරය
