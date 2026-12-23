@@ -3,11 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AI Face Greeter Pro - Online Pizza Galaha</title>
+  <title>AI Face Greeter v4.0 - Online Pizza Galaha</title>
   <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
   <style>
     body { margin: 0; font-family: Arial, sans-serif; background: #0B0F19; color: #F8FAFC; text-align: center; padding: 12px; }
-    h2 { color: #F5C451; margin-bottom: 6px; font-size: 18px; }
+    h2 { color: #F5C451; margin-bottom: 4px; font-size: 18px; }
+    .ver { font-size: 11px; color: #38BDF8; margin-bottom: 8px; font-weight: bold; }
     #status { background: #131A2A; border: 1px solid #F5C451; border-radius: 10px; padding: 10px; margin: 8px auto; max-width: 400px; font-size: 13px; color: #4ADE80; }
     .cam-wrap { position: relative; width: 100%; max-width: 380px; margin: 0 auto; border-radius: 14px; overflow: hidden; border: 2px solid #F5C451; background: #000; }
     video { width: 100%; height: 270px; object-fit: cover; display: block; transform: scaleX(-1); }
@@ -24,7 +25,8 @@
 </head>
 <body>
   <h2>🍕 ONLINE PIZZA &amp; SD SUPER MART</h2>
-  <div id="status">AI Face Models Load වෙමින් පවතී... (තත්පර 5-10)</div>
+  <div class="ver">AI Face Greeter v4.0 PRO (Hard-Lock Enabled)</div>
+  <div id="status">AI Face Models Load වෙමින් පවතී...</div>
 
   <div class="cam-wrap">
     <video id="cam" autoplay playsinline muted></video>
@@ -44,7 +46,7 @@
   </div>
 
   <button id="startBtn" onclick="startGreeter()" disabled>⏳ Loading AI...</button>
-  <button class="btn-sec" onclick="clearFaces()">🔄 Reset Faces</button>
+  <button class="btn-sec" onclick="clearFaces()">🔄 Reset</button>
   <button class="btn-sec" onclick="testAlert()">🔔 Test</button>
   <div class="note" id="voiceInfo">Voices loading...</div>
 
@@ -53,12 +55,12 @@
     var TG_BOT_TOKEN = '9290143555:AAFH6hgTsxSDzM8hS1xnnOijtbDWSRh1dz8';
     var TG_CHAT_ID = '8963963862';
 
-    // === DEEP ANTI-DUPLICATE SETTINGS ===
-    var SAME_FACE_COOLDOWN_MS = 20 * 60 * 1000; // එකම කෙනාට විනාඩි 20ක් යනකම් ආයේ photo ගහන්නේ නෑ
-    var GLOBAL_GREET_LOCK_MS = 25 * 1000;       // Greeting එක යන අතරේ තත්පර 25ක් කිසිම duplicate එකක් වෙන්නේ නෑ
-    var FACE_MATCH_THRESHOLD = 0.64;            // Angle/Lighting වෙනස් වුණත් එකම කෙනා අඳුනගන්න optimal අගය
-    var MIN_FACE_WIDTH_PX = 55;                 // දුරින් ඉන්න හෝ බොඳ මුහුණු ignore කරනවා
-    var MAX_SAMPLES_PER_PERSON = 5;             // එකම කෙනාගේ වෙනස් කෝණ 5ක් දක්වා මතක තියාගන්නවා
+    // === v4.0 HARD-LOCK SETTINGS ===
+    var SAME_FACE_COOLDOWN_MS = 15 * 60 * 1000; // එකම කෙනා ආයේ ආවොත් විනාඩි 15ක් skip
+    var MIN_COOLDOWN_MS = 25 * 1000;            // ඕනෑම greeting 2ක් අතර අවම තත්පර 25ක්
+    var EMPTY_FRAMES_TO_UNLOCK = 5;             // කැමරාව හිස්ව තත්පර 5ක් තිබුණම විතරයි unlock වෙන්නේ
+    var FACE_MATCH_THRESHOLD = 0.65;
+    var MIN_FACE_WIDTH_PX = 55;
 
     var MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
     var modelsReady = false;
@@ -67,12 +69,12 @@
     var detectTimer = null;
     var isProcessing = false;
     var localCount = 0;
-    var lastGlobalGreetTime = 0;
 
-    // අඳුනගත් අය: [{ descriptors: [Float32Array, ...], lastSeen: timestamp, lastGreeted: timestamp }]
-    var knownPeople = [];
-    // අලුත් මුහුණක් තහවුරු කරගන්න (2 consecutive frames)
-    var pendingNewFace = { descriptor: null, count: 0, lastTime: 0 };
+    // State Machine Variables
+    var sessionLocked = false;     // true වුණාම customer යනකම් කිසිම photo/greeting එකක් වදින්නේ නෑ
+    var emptyFrameCount = 0;
+    var lastGreetTime = 0;
+    var knownPeople = [];          // [{ descriptors: [], lastGreeted: ts }]
 
     function loadVoicesInfo() {
       if (!('speechSynthesis' in window)) return;
@@ -95,7 +97,7 @@
       modelsReady = true;
       document.getElementById('startBtn').disabled = false;
       document.getElementById('startBtn').textContent = '▶ Start Face Greeter';
-      document.getElementById('status').textContent = '✅ AI Pro Ready! Start Face Greeter ඔබන්න.';
+      document.getElementById('status').textContent = '✅ v4.0 Ready! Start Face Greeter ඔබන්න.';
     }).catch(function(err) {
       document.getElementById('status').textContent = '❌ AI Load Error: ' + err.message;
     });
@@ -109,6 +111,8 @@
         clearInterval(detectTimer);
         if (stream) stream.getTracks().forEach(function(t){ t.stop(); });
         running = false;
+        sessionLocked = false;
+        emptyFrameCount = 0;
         btn.textContent = '▶ Start Face Greeter';
         st.textContent = '⏹ Stopped';
         var ov = document.getElementById('overlay');
@@ -122,9 +126,11 @@
           stream = s;
           document.getElementById('cam').srcObject = s;
           running = true;
+          sessionLocked = false;
+          emptyFrameCount = 0;
           btn.textContent = '⏹ Stop Greeter';
-          st.textContent = '✅ Live Face AI Pro — Customer කෙනෙක් එනකම් බලා සිටී...';
-          detectTimer = setInterval(scanFaces, 900);
+          st.textContent = '✅ Ready — අලුත් Customer කෙනෙක් එනකම් බලා සිටී...';
+          detectTimer = setInterval(scanFaces, 1000);
         })
         .catch(function(err) {
           st.textContent = '❌ Camera Error: ' + err.message;
@@ -133,10 +139,11 @@
 
     function clearFaces() {
       knownPeople = [];
-      pendingNewFace = { descriptor: null, count: 0, lastTime: 0 };
-      lastGlobalGreetTime = 0;
+      sessionLocked = false;
+      emptyFrameCount = 0;
+      lastGreetTime = 0;
       document.getElementById('memCnt').textContent = '0';
-      document.getElementById('status').textContent = '🔄 මතකයේ තිබුණු මුහුණු මකා දැමුවා.';
+      document.getElementById('status').textContent = '🔄 Reset කළා. Ready!';
     }
 
     function findMatchingPerson(descriptor) {
@@ -152,7 +159,7 @@
           }
         }
       }
-      return { index: bestIdx, distance: bestDist };
+      return bestIdx;
     }
 
     function scanFaces() {
@@ -173,91 +180,73 @@
           ctx.clearRect(0, 0, overlay.width, overlay.height);
 
           var resized = faceapi.resizeResults(detections, displaySize);
+          var validFaces = [];
+          for (var k = 0; k < resized.length; k++) {
+            if (resized[k].detection.box.width >= MIN_FACE_WIDTH_PX) validFaces.push(resized[k]);
+          }
+
           var now = Date.now();
 
-          if (resized.length === 0) {
-            if (now - pendingNewFace.lastTime > 2500) {
-              pendingNewFace = { descriptor: null, count: 0, lastTime: 0 };
+          // 1. කැමරාව ඉස්සරහ කවුරුත් නැත්නම්
+          if (validFaces.length === 0) {
+            emptyFrameCount++;
+            if (sessionLocked && emptyFrameCount >= EMPTY_FRAMES_TO_UNLOCK && (now - lastGreetTime) > MIN_COOLDOWN_MS) {
+              sessionLocked = false;
+              document.getElementById('status').textContent = '✅ Ready — ඊළඟ Customer එනකම් බලා සිටී...';
             }
             isProcessing = false;
             return;
           }
 
-          for (var i = 0; i < resized.length; i++) {
-            var det = resized[i];
-            var box = det.detection.box;
+          // 2. කවුරුහරි ඉන්නවා
+          emptyFrameCount = 0;
+          var mainFace = validFaces[0];
+          var box = mainFace.detection.box;
 
-            // දුරින් ඉන්න පොඩි/බොඳ මුහුණු skip කරන්න
-            if (box.width < MIN_FACE_WIDTH_PX) continue;
+          // දැනටමත් LOCK වෙලා නම් -> කිසිම photo/greeting එකක් වදින්නේ නෑ!
+          if (sessionLocked) {
+            ctx.strokeStyle = '#60A5FA';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(box.x, box.y, box.width, box.height);
+            document.getElementById('status').textContent = '🔒 Customer ඉන්නවා (Locked — ආයේ Photo ගහන්නේ නෑ)';
 
-            var match = findMatchingPerson(det.descriptor);
-
-            if (match.index !== -1) {
-              // === කලින් අඳුනගත් කෙනාමයි ===
-              var person = knownPeople[match.index];
-              person.lastSeen = now;
-
-              // වෙනස් angle එකක් නම් ඒකත් මතක තියාගන්න (Multi-angle learning)
-              if (match.distance > 0.38 && person.descriptors.length < MAX_SAMPLES_PER_PERSON) {
-                person.descriptors.push(det.descriptor);
-              }
-
-              ctx.strokeStyle = '#60A5FA';
-              ctx.lineWidth = 2;
-              ctx.strokeRect(box.x, box.y, box.width, box.height);
-
-              if ((now - person.lastGreeted) > SAME_FACE_COOLDOWN_MS && (now - lastGlobalGreetTime) > GLOBAL_GREET_LOCK_MS) {
-                person.lastGreeted = now;
-                lastGlobalGreetTime = now;
-                onNewFaceDetected(false);
-              } else {
-                document.getElementById('status').textContent = '👤 කලින් Greet කළ Customer (Locked - No Duplicate)';
-              }
-            } else {
-              // === අලුත් මුහුණක් වගේ පේනවා ===
-              ctx.strokeStyle = '#F5C451';
-              ctx.lineWidth = 2;
-              ctx.strokeRect(box.x, box.y, box.width, box.height);
-
-              // Global lock එක තියෙන වෙලාවේ අලුත් face එකත් කලින් කෙනාගේම angle එකක් විදිහට merge කරන්න
-              if ((now - lastGlobalGreetTime) <= GLOBAL_GREET_LOCK_MS && knownPeople.length > 0) {
-                var lastPerson = knownPeople[knownPeople.length - 1];
-                if (lastPerson.descriptors.length < MAX_SAMPLES_PER_PERSON) {
-                  lastPerson.descriptors.push(det.descriptor);
-                }
-                document.getElementById('status').textContent = '🔒 Greeting Lock Active (Learning Angle...)';
-                continue;
-              }
-
-              // 2-Frame Confirmation (බොඳ නැති පැහැදිලි මුහුණක් බව තහවුරු කරගන්න)
-              if (pendingNewFace.descriptor && faceapi.euclideanDistance(det.descriptor, pendingNewFace.descriptor) < 0.62) {
-                pendingNewFace.count++;
-                pendingNewFace.lastTime = now;
-              } else {
-                pendingNewFace = { descriptor: det.descriptor, count: 1, lastTime: now };
-              }
-
-              if (pendingNewFace.count >= 2) {
-                // තහවුරු වුණා: ඇත්තම අලුත් Customer කෙනෙක්!
-                knownPeople.push({
-                  descriptors: [det.descriptor],
-                  lastSeen: now,
-                  lastGreeted: now
-                });
-                document.getElementById('memCnt').textContent = knownPeople.length;
-                pendingNewFace = { descriptor: null, count: 0, lastTime: 0 };
-                lastGlobalGreetTime = now;
-
-                ctx.strokeStyle = '#4ADE80';
-                ctx.lineWidth = 3;
-                ctx.strokeRect(box.x, box.y, box.width, box.height);
-
-                onNewFaceDetected(false);
-              } else {
-                document.getElementById('status').textContent = '🔍 මුහුණ පරීක්ෂා කරමින්...';
-              }
+            // වෙනස් angle එකක් නම් මතක තියාගන්න
+            if (knownPeople.length > 0) {
+              var lp = knownPeople[knownPeople.length - 1];
+              if (lp.descriptors.length < 5) lp.descriptors.push(mainFace.descriptor);
             }
+            isProcessing = false;
+            return;
           }
+
+          // 3. LOCK වෙලා නැහැ -> කලින් ආපු කෙනෙක්ද බලන්න
+          var matchIdx = findMatchingPerson(mainFace.descriptor);
+          if (matchIdx !== -1 && (now - knownPeople[matchIdx].lastGreeted) < SAME_FACE_COOLDOWN_MS) {
+            sessionLocked = true; // කලින් ආපු කෙනාමයි -> Lock කරලා skip කරන්න
+            ctx.strokeStyle = '#60A5FA';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(box.x, box.y, box.width, box.height);
+            document.getElementById('status').textContent = '👤 කලින් Greet කළ Customer (Skipped)';
+            isProcessing = false;
+            return;
+          }
+
+          // 4. අලුත්ම Customer කෙනෙක්! -> එවෙලේම LOCK කරලා 1 පාරක් Photo + Greet කරන්න
+          sessionLocked = true;
+          lastGreetTime = now;
+
+          if (matchIdx !== -1) {
+            knownPeople[matchIdx].lastGreeted = now;
+          } else {
+            knownPeople.push({ descriptors: [mainFace.descriptor], lastGreeted: now });
+            document.getElementById('memCnt').textContent = knownPeople.length;
+          }
+
+          ctx.strokeStyle = '#4ADE80';
+          ctx.lineWidth = 3;
+          ctx.strokeRect(box.x, box.y, box.width, box.height);
+
+          onNewFaceDetected(false);
           isProcessing = false;
         })
         .catch(function() {
@@ -308,4 +297,49 @@
         msgEn.lang = 'en-US';
         msgEn.rate = 0.92;
 
-        var msgSi = new SpeechSynthesisUtterance('ගලහ ඔන්ලයින් පීසා සහ එස් ඩී සුපර් මාර්ට් වෙත ඔබව සාදරය
+        var msgSi = new SpeechSynthesisUtterance('ගලහ ඔන්ලයින් පීසා සහ එස් ඩී සුපර් මාර්ට් වෙත ඔබව සාදරයෙන් පිළිගනිමු. ඔබව සම්බන්ධ කරගන්නා තුරු මොහොතක් රැඳී සිටින්න.');
+        msgSi.lang = 'si-LK';
+        var siV = pickVoice('si');
+        if (siV) msgSi.voice = siV;
+        msgSi.rate = 0.92;
+
+        var msgTa = new SpeechSynthesisUtterance('கலஹா ஆன்லைன் பீட்சா மற்றும் எஸ் டி சூப்பர் மார்ட்டுக்கு உங்களை வரவேற்கிறோம். நாங்கள் உங்களைத் தொடர்பு கொள்ளும் வரை ஒரு கணம் காத்திருக்கவும்.');
+        msgTa.lang = 'ta-IN';
+        var taV = pickVoice('ta');
+        if (taV) msgTa.voice = taV;
+        msgTa.rate = 0.92;
+
+        window.speechSynthesis.speak(msgEn);
+        window.speechSynthesis.speak(msgSi);
+        window.speechSynthesis.speak(msgTa);
+      } catch (e) {}
+    }
+
+    function testAlert() {
+      onNewFaceDetected(true);
+    }
+
+    function onNewFaceDetected(isTest) {
+      localCount++;
+      document.getElementById('cnt').textContent = localCount;
+      document.getElementById('status').textContent = isTest
+        ? '🔔 Test Photo & Voice Sending...'
+        : '✅ NEW CUSTOMER! 1 Photo Sent & Locked.';
+
+      playTrilingualGreeting();
+
+      fetch(SCRIPT_URL + '?action=visit')
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+          var cnt = (d && typeof d.count !== 'undefined') ? d.count : localCount;
+          localCount = cnt;
+          document.getElementById('cnt').textContent = cnt;
+          sendPhotoToTelegram(cnt);
+        })
+        .catch(function(){
+          sendPhotoToTelegram(localCount);
+        });
+    }
+  </script>
+</body>
+</html>
