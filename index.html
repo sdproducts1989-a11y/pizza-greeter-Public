@@ -5,21 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AI Greeter - Online Pizza Galaha</title>
   <style>
-    body { margin: 0; font-family: Arial, sans-serif; background: #0B0F19; color: #F8FAFC; text-align: center; padding: 16px; }
-    h2 { color: #F5C451; margin-bottom: 6px; font-size: 20px; }
-    #status { background: #131A2A; border: 1px solid #F5C451; border-radius: 10px; padding: 10px; margin: 10px auto; max-width: 400px; font-size: 14px; color: #4ADE80; }
-    video { width: 100%; max-width: 400px; height: 260px; object-fit: cover; border-radius: 14px; border: 2px solid #F5C451; background: #000; transform: scaleX(-1); }
+    body { margin: 0; font-family: Arial, sans-serif; background: #0B0F19; color: #F8FAFC; text-align: center; padding: 14px; }
+    h2 { color: #F5C451; margin-bottom: 6px; font-size: 19px; }
+    #status { background: #131A2A; border: 1px solid #F5C451; border-radius: 10px; padding: 10px; margin: 10px auto; max-width: 400px; font-size: 13.5px; color: #4ADE80; }
+    video { width: 100%; max-width: 400px; height: 250px; object-fit: cover; border-radius: 14px; border: 2px solid #F5C451; background: #000; transform: scaleX(-1); }
     canvas { display: none; }
-    .count-box { background: #131A2A; border: 1px solid #334155; border-radius: 12px; padding: 12px; margin: 12px auto; max-width: 240px; }
-    .count-num { font-size: 36px; font-weight: bold; color: #4ADE80; }
-    button { background: #F5C451; color: #0B0F19; border: none; padding: 14px 24px; border-radius: 10px; font-size: 16px; font-weight: bold; cursor: pointer; margin-top: 8px; }
+    .count-box { background: #131A2A; border: 1px solid #334155; border-radius: 12px; padding: 10px; margin: 10px auto; max-width: 240px; }
+    .count-num { font-size: 34px; font-weight: bold; color: #4ADE80; }
+    button { background: #F5C451; color: #0B0F19; border: none; padding: 13px 22px; border-radius: 10px; font-size: 15px; font-weight: bold; cursor: pointer; margin: 6px 4px; }
+    .btn-test { background: #1E293B; color: #F5C451; border: 1px solid #F5C451; padding: 10px 16px; font-size: 13px; }
   </style>
 </head>
 <body>
   <h2>🍕 ONLINE PIZZA &amp; SD SUPER MART</h2>
   <div id="status">▶ Start Greeter ඔබලා Camera Allow කරන්න</div>
   <video id="cam" autoplay playsinline muted></video>
-  <canvas id="cvs" width="120" height="90"></canvas>
+  <canvas id="cvs" width="320" height="240"></canvas>
 
   <div class="count-box">
     <div class="count-num" id="cnt">0</div>
@@ -27,9 +28,12 @@
   </div>
 
   <button id="startBtn" onclick="startGreeter()">▶ Start Greeter</button>
+  <button class="btn-test" onclick="onCustomerDetected()">🔔 Test Alert + Voice</button>
 
   <script>
     var SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzZjJ1UejoToiGoGDDgy8Qd0BuOMNmv7zUQdeFSzRbZWu7a7pzSFY4isKrgl2egONWv/exec';
+    var TG_BOT_TOKEN = '8848401322:AAGzblXb9nVuoLIP-EXhlcGoakoTA_-jUD4';
+    var TG_CHAT_ID = '8963963862';
 
     var stream = null, timer = null, prevFrame = null, lastGreet = 0, running = false;
 
@@ -63,8 +67,9 @@
     function checkMotion() {
       var video = document.getElementById('cam');
       if (video.readyState < 2) return;
-      var ctx = document.getElementById('cvs').getContext('2d');
-      ctx.drawImage(video, 0, 0, 120, 90);
+      var cvs = document.getElementById('cvs');
+      var ctx = cvs.getContext('2d');
+      ctx.drawImage(video, 0, 0, 320, 240);
       var frame = ctx.getImageData(0, 0, 120, 90).data;
 
       if (prevFrame) {
@@ -73,7 +78,7 @@
           if (Math.abs(frame[i] - prevFrame[i]) + Math.abs(frame[i+1] - prevFrame[i+1]) + Math.abs(frame[i+2] - prevFrame[i+2]) > 90) diff++;
         }
         var now = Date.now();
-        if (diff > 130 && (now - lastGreet) > 15000) {
+        if (diff > 130 && (now - lastGreet) > 18000) {
           lastGreet = now;
           onCustomerDetected();
         }
@@ -81,27 +86,73 @@
       prevFrame = new Uint8ClampedArray(frame);
     }
 
+    function sendPhotoToTelegram(visitCount) {
+      var video = document.getElementById('cam');
+      var cvs = document.getElementById('cvs');
+      var ctx = cvs.getContext('2d');
+      if (video.readyState >= 2) {
+        ctx.drawImage(video, 0, 0, 320, 240);
+      }
+      var timeStr = new Date().toLocaleTimeString('en-US', { hour12: true });
+      var caption = '👋 Customer කෙනෙක් කඩේට ආවා!\n' +
+                    '⏰ වේලාව: ' + timeStr + '\n' +
+                    '🚶 අද මුළු Visits: ' + (visitCount || '-');
+
+      cvs.toBlob(function(blob) {
+        if (!blob) return;
+        var formData = new FormData();
+        formData.append('chat_id', TG_CHAT_ID);
+        formData.append('photo', blob, 'customer.jpg');
+        formData.append('caption', caption);
+
+        fetch('https://api.telegram.org/bot' + TG_BOT_TOKEN + '/sendPhoto', {
+          method: 'POST',
+          body: formData
+        }).catch(function(){});
+      }, 'image/jpeg', 0.8);
+    }
+
+    function playTrilingualGreeting() {
+      if (!('speechSynthesis' in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+
+        var msgEn = new SpeechSynthesisUtterance('Welcome to Online Pizza and S D Super Mart, Galaha. Please wait a moment while we attend to you.');
+        msgEn.lang = 'en-US';
+        msgEn.rate = 0.92;
+
+        var msgSi = new SpeechSynthesisUtterance('ගලහ ඔන්ලයින් පීසා සහ එස් ඩී සුපර් මාර්ට් වෙත ඔබව සාදරයෙන් පිළිගනිමු. ඔබව සම්බන්ධ කරගන්නා තුරු මොහොතක් රැඳී සිටින්න.');
+        msgSi.lang = 'si-LK';
+        msgSi.rate = 0.92;
+
+        var msgTa = new SpeechSynthesisUtterance('கலஹா ஆன்லைன் பீட்சா மற்றும் எஸ் டி சூப்பர் மார்ட்டுக்கு உங்களை வரவேற்கிறோம். நாங்கள் உங்களைத் தொடர்பு கொள்ளும் வரை ஒரு கணம் காத்திருக்கவும்.');
+        msgTa.lang = 'ta-IN';
+        msgTa.rate = 0.92;
+
+        window.speechSynthesis.speak(msgEn);
+        window.speechSynthesis.speak(msgSi);
+        window.speechSynthesis.speak(msgTa);
+      } catch (e) {}
+    }
+
     function onCustomerDetected() {
-      document.getElementById('status').textContent = '👋 Customer Detected! Greeting...';
+      document.getElementById('status').textContent = '👋 Customer Detected! Greeting & Sending Telegram Photo...';
+      playTrilingualGreeting();
+
       fetch(SCRIPT_URL + '?action=visit')
         .then(function(r){ return r.json(); })
         .then(function(d){
-          if (d && typeof d.count !== 'undefined') document.getElementById('cnt').textContent = d.count;
+          var cnt = (d && typeof d.count !== 'undefined') ? d.count : '-';
+          document.getElementById('cnt').textContent = cnt;
+          sendPhotoToTelegram(cnt);
         })
-        .catch(function(){});
-
-      if ('speechSynthesis' in window) {
-        try {
-          window.speechSynthesis.cancel();
-          var u = new SpeechSynthesisUtterance('Welcome to Online Pizza and S D Super Mart, Galaha!');
-          u.lang = 'en-US';
-          window.speechSynthesis.speak(u);
-        } catch (e) {}
-      }
+        .catch(function(){
+          sendPhotoToTelegram('-');
+        });
 
       setTimeout(function(){
         if (running) document.getElementById('status').textContent = '✅ Live: Customer කෙනෙක් එනකම් බලා සිටී...';
-      }, 5000);
+      }, 6000);
     }
   </script>
 </body>
