@@ -11,9 +11,10 @@
     video { width: 100%; max-width: 400px; height: 250px; object-fit: cover; border-radius: 14px; border: 2px solid #F5C451; background: #000; transform: scaleX(-1); }
     canvas { display: none; }
     .count-box { background: #131A2A; border: 1px solid #334155; border-radius: 12px; padding: 10px; margin: 10px auto; max-width: 240px; }
-    .count-num { font-size: 34px; font-weight: bold; color: #4ADE80; }
+    .count-num { font-size: 36px; font-weight: bold; color: #4ADE80; }
     button { background: #F5C451; color: #0B0F19; border: none; padding: 13px 22px; border-radius: 10px; font-size: 15px; font-weight: bold; cursor: pointer; margin: 6px 4px; }
     .btn-test { background: #1E293B; color: #F5C451; border: 1px solid #F5C451; padding: 10px 16px; font-size: 13px; }
+    .note { font-size: 11px; color: #94A3B8; margin-top: 8px; max-width: 380px; margin-left: auto; margin-right: auto; }
   </style>
 </head>
 <body>
@@ -28,14 +29,32 @@
   </div>
 
   <button id="startBtn" onclick="startGreeter()">▶ Start Greeter</button>
-  <button class="btn-test" onclick="onCustomerDetected()">🔔 Test Alert + Voice</button>
+  <button class="btn-test" onclick="onCustomerDetected(true)">🔔 Test Alert + Voice</button>
+  <div class="note" id="voiceInfo">Voices loading...</div>
 
   <script>
     var SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzZjJ1UejoToiGoGDDgy8Qd0BuOMNmv7zUQdeFSzRbZWu7a7pzSFY4isKrgl2egONWv/exec';
-    var TG_BOT_TOKEN = '8848401322:AAGzblXb9nVuoLIP-EXhlcGoakoTA_-jUD4';
+    var TG_BOT_TOKEN = '9290143555:AAFH6hgTsxSDzM8hS1xnnOijtbDWSRh1dz8';
     var TG_CHAT_ID = '8963963862';
 
+    var COOLDOWN_MS = 60000; // තත්පර 60ක් යනකම් එකම කෙනාට ආයේ photo ගහන්නේ නෑ
     var stream = null, timer = null, prevFrame = null, lastGreet = 0, running = false;
+    var personPresent = false;
+    var quietFrames = 0;
+    var localCount = 0;
+
+    function loadVoicesInfo() {
+      if (!('speechSynthesis' in window)) return;
+      var voices = window.speechSynthesis.getVoices() || [];
+      var hasSi = voices.some(function(v){ return v.lang.toLowerCase().indexOf('si') === 0; });
+      var hasTa = voices.some(function(v){ return v.lang.toLowerCase().indexOf('ta') === 0; });
+      document.getElementById('voiceInfo').textContent =
+        'Voice Status — EN: OK | SI: ' + (hasSi ? 'OK' : 'Missing') + ' | TA: ' + (hasTa ? 'OK' : 'Missing');
+    }
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.onvoiceschanged = loadVoicesInfo;
+      loadVoicesInfo();
+    }
 
     function startGreeter() {
       var st = document.getElementById('status');
@@ -44,6 +63,7 @@
         clearInterval(timer);
         if (stream) stream.getTracks().forEach(function(t){ t.stop(); });
         running = false;
+        personPresent = false;
         btn.textContent = '▶ Start Greeter';
         st.textContent = '⏹ Stopped';
         return;
@@ -75,12 +95,24 @@
       if (prevFrame) {
         var diff = 0;
         for (var i = 0; i < frame.length; i += 16) {
-          if (Math.abs(frame[i] - prevFrame[i]) + Math.abs(frame[i+1] - prevFrame[i+1]) + Math.abs(frame[i+2] - prevFrame[i+2]) > 90) diff++;
+          if (Math.abs(frame[i] - prevFrame[i]) + Math.abs(frame[i+1] - prevFrame[i+1]) + Math.abs(frame[i+2] - prevFrame[i+2]) > 95) {
+            diff++;
+          }
         }
-        var now = Date.now();
-        if (diff > 130 && (now - lastGreet) > 18000) {
-          lastGreet = now;
-          onCustomerDetected();
+
+        if (diff > 150) {
+          quietFrames = 0;
+          var now = Date.now();
+          if (!personPresent && (now - lastGreet) > COOLDOWN_MS) {
+            personPresent = true;
+            lastGreet = now;
+            onCustomerDetected(false);
+          }
+        } else {
+          quietFrames++;
+          if (quietFrames >= 10) {
+            personPresent = false; // Customer ඉවත් වුණා
+          }
         }
       }
       prevFrame = new Uint8ClampedArray(frame);
@@ -96,7 +128,7 @@
       var timeStr = new Date().toLocaleTimeString('en-US', { hour12: true });
       var caption = '👋 Customer කෙනෙක් කඩේට ආවා!\n' +
                     '⏰ වේලාව: ' + timeStr + '\n' +
-                    '🚶 අද මුළු Visits: ' + (visitCount || '-');
+                    '🚶 අද මුළු Customers: ' + (visitCount || localCount);
 
       cvs.toBlob(function(blob) {
         if (!blob) return;
@@ -112,6 +144,14 @@
       }, 'image/jpeg', 0.8);
     }
 
+    function pickVoice(langPrefix) {
+      var voices = window.speechSynthesis.getVoices() || [];
+      for (var i = 0; i < voices.length; i++) {
+        if (voices[i].lang.toLowerCase().indexOf(langPrefix) === 0) return voices[i];
+      }
+      return null;
+    }
+
     function playTrilingualGreeting() {
       if (!('speechSynthesis' in window)) return;
       try {
@@ -123,10 +163,14 @@
 
         var msgSi = new SpeechSynthesisUtterance('ගලහ ඔන්ලයින් පීසා සහ එස් ඩී සුපර් මාර්ට් වෙත ඔබව සාදරයෙන් පිළිගනිමු. ඔබව සම්බන්ධ කරගන්නා තුරු මොහොතක් රැඳී සිටින්න.');
         msgSi.lang = 'si-LK';
+        var siV = pickVoice('si');
+        if (siV) msgSi.voice = siV;
         msgSi.rate = 0.92;
 
         var msgTa = new SpeechSynthesisUtterance('கலஹா ஆன்லைன் பீட்சா மற்றும் எஸ் டி சூப்பர் மார்ட்டுக்கு உங்களை வரவேற்கிறோம். நாங்கள் உங்களைத் தொடர்பு கொள்ளும் வரை ஒரு கணம் காத்திருக்கவும்.');
         msgTa.lang = 'ta-IN';
+        var taV = pickVoice('ta');
+        if (taV) msgTa.voice = taV;
         msgTa.rate = 0.92;
 
         window.speechSynthesis.speak(msgEn);
@@ -135,19 +179,25 @@
       } catch (e) {}
     }
 
-    function onCustomerDetected() {
-      document.getElementById('status').textContent = '👋 Customer Detected! Greeting & Sending Telegram Photo...';
+    function onCustomerDetected(isTest) {
+      localCount++;
+      document.getElementById('cnt').textContent = localCount;
+      document.getElementById('status').textContent = isTest
+        ? '🔔 Test Alert & Voice Sending...'
+        : '👋 Customer Detected! Greeting & Sending Photo...';
+
       playTrilingualGreeting();
 
       fetch(SCRIPT_URL + '?action=visit')
         .then(function(r){ return r.json(); })
         .then(function(d){
-          var cnt = (d && typeof d.count !== 'undefined') ? d.count : '-';
+          var cnt = (d && typeof d.count !== 'undefined') ? d.count : localCount;
+          localCount = cnt;
           document.getElementById('cnt').textContent = cnt;
           sendPhotoToTelegram(cnt);
         })
         .catch(function(){
-          sendPhotoToTelegram('-');
+          sendPhotoToTelegram(localCount);
         });
 
       setTimeout(function(){
